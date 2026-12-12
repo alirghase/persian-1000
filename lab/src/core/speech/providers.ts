@@ -1,6 +1,7 @@
 import type { Settings } from '../db/settings';
 import { TranscribeError, type Transcriber, type TranscribeOpts, type Transcript, type TranscriberId } from './types';
 import { normalise } from '../fa/normalise';
+import { bridgeOnline } from './bridge';
 
 /** OpenAI's current recommended speech-to-text model (whisper-1 and gpt-4o-*-transcribe shut down 26 Feb 2027). */
 export const OPENAI_STT_MODEL = 'gpt-transcribe';
@@ -89,7 +90,7 @@ export function azureTranscriber(key: string, region: string): Transcriber {
 export function bridgeTranscriber(baseUrl: string, token?: string): Transcriber {
   return {
     id: 'bridge',
-    label: 'Local bridge (faster-whisper)',
+    label: 'Persian Whisper on this Mac (free)',
     caps: { words: true, diarise: false, maxMb: 1000 },
     async transcribe(audio, opts: TranscribeOpts = {}) {
       const form = new FormData();
@@ -103,11 +104,14 @@ export function bridgeTranscriber(baseUrl: string, token?: string): Transcriber 
   };
 }
 
-/** Providers the learner has set up, in Settings order. */
-export function availableTranscribers(s: Settings): Transcriber[] {
+/**
+ * Providers ready right now. The local bridge comes first while it answers (free, private, a Persian
+ * fine-tune) and drops out when it stops, so tools fall back to OpenAI, Azure or the browser.
+ */
+export function availableTranscribers(s: Settings, online = bridgeOnline()): Transcriber[] {
   const out: Transcriber[] = [];
+  if (online && s.bridgeUrl && s.bridgeToken) out.push(bridgeTranscriber(s.bridgeUrl, s.bridgeToken));
   if (s.keys.openai) out.push(openaiTranscriber(s.keys.openai));
   if (s.keys.azureSpeech?.key) out.push(azureTranscriber(s.keys.azureSpeech.key, s.keys.azureSpeech.region || 'uksouth'));
-  if (s.bridgeUrl && s.bridgeToken) out.push(bridgeTranscriber(s.bridgeUrl, s.bridgeToken));
   return out;
 }

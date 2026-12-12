@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { db, londonDate, type SessionRow } from '../../core/db';
 import { estimateUsd } from '../../core/claude/models';
-import { availableTranscribers, startRecording, type Recording } from '../../core/speech';
+import { availableTranscribers, canHostBridge, startRecording, type Recording } from '../../core/speech';
 import { canRecognise, captionAll, type Captioning } from '../../core/speech/browser-stt';
 import { settings } from '../../ui/state';
 import { go } from '../../ui/router';
@@ -93,10 +93,11 @@ function Home({ initial = '432' }: { initial?: Mode }) {
             {canRecognise()
               ? 'No key needed: your browser listens while you speak (less accurate), and you can fix the words after.'
               : "No key needed: you speak, then type or paste roughly what you said, and Bolbol measures it."}{' '}
-            For accurate scores, <a href="#/settings/openai">add an OpenAI key</a> (about 2p for a Daily Three).
+            For accurate scores, {canHostBridge() ? <><a href="#/settings/bridge">start the free Persian Whisper on this Mac</a> or </> : ''}<a href="#/settings/openai">add an OpenAI key</a> (about 2p for a Daily Three).
           </div>
         )}
-        {hasStt && !hasTimes && <div class="banner">Words per minute works with OpenAI, but pauses need word timings: <a href="#/settings/azureSpeech">add your Azure Speech key</a>.</div>}
+        {stt[0]?.id === 'bridge' && <div class="small muted">Listening with the free Persian Whisper on this Mac. Audio stays here.</div>}
+        {hasStt && !hasTimes && stt[0]?.id !== 'bridge' && <div class="banner">Words per minute works with OpenAI, but pauses need word timings: <a href="#/settings/azureSpeech">add your Azure Speech key</a>.</div>}
         <button class="btn" disabled={busy} onClick={start}>Start {MODES[mode].rounds.length > 1 ? 'round 1' : 'speaking'}</button>
         <p class="small muted" style={{ margin: 0 }}>
           Recordings stay on this phone. Speed and pauses are measured here; the transcript goes to Claude for your 3 fixes, about ${estimateUsd('correct', 9000, 2500).toFixed(2)} a session.

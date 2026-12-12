@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { settings, updateSettings, initSettings } from '../ui/state';
+import { bridge, canHostBridge } from '../core/speech/bridge';
 import { appearance, setAppearance, type Appearance } from '../ui/appearance';
 import { db, deleteEverything, exportAll, importAll, type ExportFile } from '../core/db';
 import { spendThisCycle, toolSpendThisCycle, type Spend } from '../core/claude/budget';
@@ -138,19 +139,10 @@ export function SettingsPage({ focus }: { focus?: string }) {
           <select value={s.transcriber} onChange={(e) => updateSettings({ transcriber: e.currentTarget.value as typeof s.transcriber })}>
             <option value="openai">OpenAI</option>
             <option value="azure">Azure Speech</option>
-            <option value="bridge">Local bridge on my computer</option>
+            <option value="bridge">Persian Whisper on my Mac (free)</option>
           </select>
         </Field>
-        {(
-          <>
-            <Field label="Bridge address" hint="Run lab/bridge on your computer; see its README.">
-              <input type="text" value={s.bridgeUrl} onChange={(e) => updateSettings({ bridgeUrl: e.currentTarget.value.trim() })} />
-            </Field>
-            <Field label="Bridge pairing code" hint="Printed by the bridge when it starts.">
-              <input type="password" autocomplete="off" value={s.bridgeToken ?? ''} onChange={(e) => updateSettings({ bridgeToken: e.currentTarget.value.trim() || undefined })} />
-            </Field>
-          </>
-        )}
+        <BridgeCard />
       </section>
 
       <section class="card stack">
@@ -191,5 +183,43 @@ export function SettingsPage({ focus }: { focus?: string }) {
         {msg && <p class="banner" style={{ margin: 0 }}>{msg}</p>}
       </section>
     </>
+  );
+}
+
+export const BRIDGE_COMMAND = 'curl -fsSL https://raw.githubusercontent.com/alirghase/bolbol/main/lab/bridge/start.sh | sh';
+
+/** The free Persian Whisper on the Mac: found and paired by itself; here only to show status and how to start it. */
+function BridgeCard() {
+  const s = settings.value;
+  const b = bridge.value;
+  const [copied, setCopied] = useState(false);
+  const copy = async () => { try { await navigator.clipboard.writeText(BRIDGE_COMMAND); setCopied(true); } catch { /* select it by hand */ } };
+  return (
+    <div class="card stack" id="key-bridge" style={{ background: 'var(--soft)', boxShadow: 'none' }}>
+      <div style={{ fontWeight: 700 }}>Free Persian Whisper on your Mac</div>
+      {b.online ? (
+        <div class="small">Connected{b.model ? ` (${b.model.split('/').pop()})` : ''}. Bolbol on this Mac uses it first; it's free and your audio stays on the Mac.</div>
+      ) : canHostBridge() ? (
+        <>
+          <div class="small">Private and free, more accurate on Persian than the browser. Works on the Mac only, not your phone. To start it, open Terminal and paste this (the first time downloads about 0.8 GB):</div>
+          <code class="small" style={{ overflowWrap: 'anywhere', direction: 'ltr' }}>{BRIDGE_COMMAND}</code>
+          <button class="btn ghost" onClick={copy}>{copied ? 'Copied' : 'Copy the command'}</button>
+          <div class="small muted">Leave the Terminal window open. Bolbol finds it by itself within a minute.</div>
+        </>
+      ) : (
+        <div class="small muted">Runs on your Mac only. On the Mac, open Bolbol → Settings to start it.</div>
+      )}
+      <details>
+        <summary class="small">Advanced</summary>
+        <div class="stack" style={{ marginBlockStart: 8 }}>
+          <Field label="Bridge address" hint="Only change this if you started it on another port.">
+            <input type="text" value={s.bridgeUrl} onChange={(e) => updateSettings({ bridgeUrl: e.currentTarget.value.trim() })} />
+          </Field>
+          <Field label="Pairing code" hint="Filled in by itself when the bridge is running.">
+            <input type="password" autocomplete="off" value={s.bridgeToken ?? ''} onChange={(e) => updateSettings({ bridgeToken: e.currentTarget.value.trim() || undefined })} />
+          </Field>
+        </div>
+      </details>
+    </div>
   );
 }

@@ -84,7 +84,8 @@ GET  /health              → {models, gpu, version}
 ```
 
 - Listens on `127.0.0.1:8765` only; CORS allows Bolbol's origin and `localhost:5173`.
-- Pairing: Bolbol shows a one-time code; the bridge requires it as a bearer token, so other sites can't use it.
+- Pairing (D-42): Bolbol pairs by itself. On a computer it probes `GET /pair` every minute; the bridge hands its code only to Bolbol's origin, and refuses Host headers other than 127.0.0.1/localhost. While it answers it is the first transcriber (`availableTranscribers`); when it stops, tools fall back silently. The first pairing sets this device's transcriber to `bridge` (device-only setting).
+- Default model: `MohammadBeigi/faster-whisper-large-v3-turbo-persian-int8` (givia's Persian turbo fine-tune, CT2 int8, ~0.8 GB, reports 8.8% WER on FLEURS fa). One-step start: `lab/bridge/start.sh` via curl, which runs the bridge with `uvx` from GitHub.
 - `uv run` with a lockfile; model downloads cached in `~/.cache/bolbol/`.
 - Runs on Apple Silicon CPU at roughly real-time for large-v3 int8; a 25-minute session ≈ 10–25 min. Show progress via polling `/jobs/<id>`.
 

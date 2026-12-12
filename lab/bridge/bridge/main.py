@@ -1,8 +1,12 @@
-"""Bolbol bridge: free, private speech-to-text on your own computer.
+"""Bolbol bridge: free, private Persian speech-to-text on your own computer.
 
-Run:  cd lab/bridge && uv run uvicorn bridge.main:app --port 8765
-It prints a pairing code; paste it into Bolbol → Settings → Bridge pairing code.
-Audio never leaves this computer. Listens on 127.0.0.1 only.
+One step, in Terminal on the Mac:
+  curl -fsSL https://raw.githubusercontent.com/alirghase/bolbol/main/lab/bridge/start.sh | sh
+or from a checkout:  cd lab/bridge && uv run bolbol-bridge
+
+Bolbol (in the browser or the Mac app) finds it by itself and pairs: GET /pair hands the pairing
+code only to Bolbol's own origin, which a browser can't fake. Audio never leaves this computer.
+Listens on 127.0.0.1 only and refuses other Host headers (no DNS rebinding).
 """
 
 import os
@@ -14,22 +18,28 @@ import urllib.request
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.background import BackgroundTask
 from fastapi.middleware.cors import CORSMiddleware
 
-MODEL = os.environ.get("BOLBOL_MODEL", "large-v3")
+# A Persian fine-tune of Whisper large-v3-turbo (givia), converted to CTranslate2 int8 for
+# faster-whisper: about 0.8 GB on disk and 1.5 GB of memory, so it fits an 8 GB Mac. It reports
+# 8.8% WER on FLEURS Persian; plain large-v3 is roughly 17-24%. CC-BY-4.0.
+DEFAULT_MODEL = "MohammadBeigi/faster-whisper-large-v3-turbo-persian-int8"
+MODEL = os.environ.get("BOLBOL_MODEL", DEFAULT_MODEL)
+PORT = int(os.environ.get("BOLBOL_PORT", "8765"))
+ORIGINS = ["https://alirghase.github.io", "http://localhost:5173", "http://localhost:4173"]
 CACHE = Path(os.environ.get("BOLBOL_CACHE", Path.home() / ".cache" / "bolbol"))
 CACHE.mkdir(parents=True, exist_ok=True)
 TOKEN_FILE = CACHE / "pairing-code"
 TOKEN = TOKEN_FILE.read_text().strip() if TOKEN_FILE.exists() else secrets.token_urlsafe(12)
 TOKEN_FILE.write_text(TOKEN)
-print(f"\n  Bolbol bridge pairing code: {TOKEN}\n  Model: {MODEL} (first run downloads it to {CACHE})\n")
+print(f"\n  Bolbol bridge on http://127.0.0.1:{PORT}\n  Model: {MODEL}\n  Bolbol pairs by itself (pairing code, if ever needed: {TOKEN})\n", flush=True)
 
 app = FastAPI(title="Bolbol bridge")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["https://alirghase.github.io", "http://localhost:5173", "http://localhost:4173"],
+    allow_origins=ORIGINS,
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization"],
 )
@@ -38,6 +48,10 @@ app.add_middleware(
 
 @app.middleware("http")
 async def private_network(request, call_next):
+    # Only answer to our own address, so a site can't reach us through a rebinding DNS name.
+    host = request.headers.get("host", "").split(":")[0]
+    if host not in ("127.0.0.1", "localhost"):
+        return JSONResponse({"detail": "Unknown host"}, status_code=421)
     # Chrome's Private Network Access asks before a public site calls localhost.
     response = await call_next(request)
     if request.headers.get("access-control-request-private-network"):
@@ -46,6 +60,7 @@ async def private_network(request, call_next):
 
 
 _model = None
+VERSION = "0.2.0"
 
 
 def model():
@@ -64,7 +79,15 @@ def paired(authorization: str = Header(default="")):
 
 @app.get("/health")
 def health():
-    return {"model": MODEL, "version": "0.1.0"}
+    return {"model": MODEL, "version": VERSION, "ready": _model is not None}
+
+
+@app.get("/pair")
+def pair(origin: str = Header(default="")):
+    """Bolbol pairs by itself. Browsers always send Origin and pages can't change it, so only Bolbol gets the code."""
+    if origin not in ORIGINS:
+        raise HTTPException(403, "Only Bolbol can pair")
+    return {"token": TOKEN, "model": MODEL, "version": VERSION}
 
 
 @app.post("/transcribe", dependencies=[Depends(paired)])
@@ -88,7 +111,7 @@ async def transcribe(audio: UploadFile = File(...), hint: str = Form(default="")
             })
         return {
             "provider": "bridge",
-            "model": f"faster-whisper {MODEL}",
+            "model": f"faster-whisper {MODEL.split('/')[-1]}",
             "text": " ".join(s["text"] for s in out),
             "segments": out,
             "durationSec": info.duration,
@@ -124,3 +147,32 @@ def fetch(url: str):
         raise HTTPException(502, f"Couldn't download: {e}") from e
     path = f.name
     return FileResponse(path, media_type=kind, background=BackgroundTask(os.unlink, path))
+
+
+def run():
+    """Entry point for `bolbol-bridge`: load the model up front (first run downloads it), then serve."""
+    import threading
+
+    import uvicorn
+
+    def warm():
+        print("  Loading the Persian model (the first time downloads about 0.8 GB)...", flush=True)
+        # A dropped download resumes where it stopped, so retry a few times before giving up.
+        for attempt in range(1, 4):
+            try:
+                model()
+                break
+            except Exception as e:  # offline on first run, a dropped connection, disk full...
+                if attempt == 3:
+                    print(f"  Couldn't load the model yet: {e}\n  Bolbol will use the browser or OpenAI until it loads; it retries on the first recording.\n", flush=True)
+                    return
+                print(f"  Download interrupted ({e}); trying again ({attempt + 1} of 3)...", flush=True)
+                time.sleep(5 * attempt)
+        print("  Ready. Leave this window open; Bolbol on this Mac will use it by itself.\n", flush=True)
+
+    threading.Thread(target=warm, daemon=True).start()
+    uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")
+
+
+if __name__ == "__main__":
+    run()
